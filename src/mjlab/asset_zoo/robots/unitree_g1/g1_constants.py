@@ -36,6 +36,55 @@ def get_spec() -> mujoco.MjSpec:
   return spec
 
 
+def _get_spec_from_xml_text(xml_text: str) -> mujoco.MjSpec:
+  spec = mujoco.MjSpec.from_string(xml_text)
+  spec.assets = get_assets(spec.meshdir)
+  return spec
+
+
+def _replace_once(xml_text: str, old: str, new: str, *, label: str) -> str:
+  if old not in xml_text:
+    raise ValueError(f"Failed to locate expected G1 XML block for {label}.")
+  return xml_text.replace(old, new, 1)
+
+
+def get_mimickit_aligned_spec() -> mujoco.MjSpec:
+  """Build an isolated G1 spec with MimicKit-aligned upper-body kinematics.
+
+  This keeps mjlab's foot collision names, IMU sensors, and actuator-compatible
+  joint names, while restoring the head/shoulder body structure expected by the
+  MimicKit prior domain.
+  """
+
+  xml_text = G1_XML.read_text(encoding="utf-8")
+  xml_text = _replace_once(
+    xml_text,
+    """            <geom class="visual" pos="0.0039635 0 -0.044" material="black" mesh="head_link"/>
+            <geom name="torso_collision" class="collision" size="0.09" fromto="0.01 0 0.08 0.01 0 0.2"/>
+            <geom name="head_collision" class="collision" type="sphere" size="0.06" pos="0 0 .43"/>
+            <site name="imu_in_torso" size="0.01" pos="-0.03959 -0.00224 0.14792"/>
+            <body name="left_shoulder_pitch_link" pos="0.0039563 0.10022 0.24778"
+""",
+    """            <geom name="torso_collision" class="collision" size="0.09" fromto="0.01 0 0.08 0.01 0 0.2"/>
+            <site name="imu_in_torso" size="0.01" pos="-0.03959 -0.00224 0.14792"/>
+            <body name="head_link" pos="0.015 0 0.43">
+              <inertial pos="0 0 0" mass="0.1" diaginertia="0.00014400 0.00014400 0.00014400"/>
+              <geom class="visual" pos="-0.0110365 0 -0.484" material="black" mesh="head_link"/>
+              <geom name="head_collision" class="collision" type="sphere" size="0.06" pos="0 0 0"/>
+            </body>
+            <body name="left_shoulder_pitch_link" pos="0.0039563 0.10022 0.23778"
+""",
+    label="torso/head/left_shoulder alignment",
+  )
+  xml_text = _replace_once(
+    xml_text,
+    '<body name="right_shoulder_pitch_link" pos="0.0039563 -0.10021 0.24778"',
+    '<body name="right_shoulder_pitch_link" pos="0.0039563 -0.10021 0.23778"',
+    label="right_shoulder alignment",
+  )
+  return _get_spec_from_xml_text(xml_text)
+
+
 ##
 # Actuator config.
 ##
@@ -280,6 +329,17 @@ def get_g1_robot_cfg() -> EntityCfg:
     init_state=KNEES_BENT_KEYFRAME,
     collisions=(FULL_COLLISION,),
     spec_fn=get_spec,
+    articulation=G1_ARTICULATION,
+  )
+
+
+def get_g1_mimickit_robot_cfg() -> EntityCfg:
+  """Get a G1 robot configuration with MimicKit-aligned upper-body geometry."""
+
+  return EntityCfg(
+    init_state=KNEES_BENT_KEYFRAME,
+    collisions=(FULL_COLLISION,),
+    spec_fn=get_mimickit_aligned_spec,
     articulation=G1_ARTICULATION,
   )
 

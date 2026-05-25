@@ -1,4 +1,5 @@
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -166,6 +167,9 @@ class ManagerBasedRlEnv:
     self._sim_step_counter = 0
     self.extras = {}
     self.obs_buf = {}
+    self._pre_reset_step_extra_providers: dict[
+      str, Callable[["ManagerBasedRlEnv"], Any]
+    ] = {}
 
     # Initialize scene and simulation.
     self.scene = Scene(self.cfg.scene, device=device)
@@ -265,6 +269,18 @@ class ManagerBasedRlEnv:
       self.manager_visualizers["command_manager"] = self.command_manager
     self.manager_visualizers["event_manager"] = self.event_manager
     self.manager_visualizers["reward_manager"] = self.reward_manager
+
+  def register_pre_reset_step_extra_provider(
+    self,
+    key: str,
+    provider: Callable[["ManagerBasedRlEnv"], Any],
+  ) -> None:
+    """Register a provider that snapshots per-step data before done envs reset."""
+    self._pre_reset_step_extra_providers[key] = provider
+
+  def unregister_pre_reset_step_extra_provider(self, key: str) -> None:
+    """Remove a previously registered pre-reset extra provider."""
+    self._pre_reset_step_extra_providers.pop(key, None)
 
   def load_managers(self) -> None:
     """Load and initialize all managers.
@@ -389,6 +405,7 @@ class ManagerBasedRlEnv:
 
     self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
     self.metrics_manager.compute()
+    self._update_pre_reset_step_extras()
 
     # Reset envs that terminated/timed-out and log the episode info.
     reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
@@ -527,3 +544,7 @@ class ManagerBasedRlEnv:
     self.extras["log"].update(info)
     # reset the episode length buffer.
     self.episode_length_buf[env_ids] = 0
+
+  def _update_pre_reset_step_extras(self) -> None:
+    for key, provider in self._pre_reset_step_extra_providers.items():
+      self.extras[key] = provider(self)

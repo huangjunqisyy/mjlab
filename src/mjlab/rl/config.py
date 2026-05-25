@@ -116,6 +116,39 @@ class RslRlBaseRunnerCfg:
   upload_model: bool = True
   """Whether to upload model files (.pt, .onnx) to W&B on save. Set to
   False to keep metric logging but avoid storage usage. Default is True."""
+  mimickit_smp_enabled: bool = False
+  """Whether to enable MimicKit-style prior reward rewriting.
+
+  Disabled by default so existing tasks keep their previous startup and reward path.
+  """
+  mimickit_smp_window_length: int = 10
+  """Chronological window length for MimicKit SMP discriminator/prior inputs."""
+  mimickit_smp_runtime_root: str | None = None
+  """Path to the local MimicKit repo used for the optional lazy prior runtime."""
+  mimickit_smp_prior_cfg: str | None = None
+  """Path to the trained diffusion prior config used when SMP prior reward is enabled."""
+  mimickit_smp_prior_model: str | None = None
+  """Path to the trained diffusion prior checkpoint used when SMP prior reward is enabled."""
+  mimickit_smp_diffusion_steps: Tuple[int, ...] = ()
+  """Diffusion timesteps used for SDS-based prior reward evaluation."""
+  mimickit_smp_sds_loss_scale: float = 1.0
+  """Scale applied to normalized SDS loss before exponentiating into SMP reward."""
+  mimickit_smp_reward_scale: float = 1.0
+  """Post-exponential scale applied to the SMP prior reward."""
+  mimickit_smp_task_reward_weight: float = 1.0
+  """Weight applied to the raw task reward before mixing with SMP prior reward."""
+  mimickit_smp_prior_reward_weight: float = 0.0
+  """Weight applied to the SMP prior reward in the mixed rollout reward."""
+  mimickit_smp_prior_gate_track_lin_enabled: bool = False
+  """Whether to gate SMP prior reward by per-step linear-velocity tracking quality."""
+  mimickit_smp_prior_gate_track_lin_low: float = 0.0
+  """Lower threshold for the linear-velocity tracking gate."""
+  mimickit_smp_prior_gate_track_lin_high: float = 1.0
+  """Upper threshold for the linear-velocity tracking gate."""
+  mimickit_smp_eval_batch_size: int = 256
+  """Chunk size used when evaluating the optional diffusion prior over rollout windows."""
+  mimickit_smp_sds_normalizer_samples: float = float("inf")
+  """Maximum number of rollout samples to use for the online SDS normalizer."""
 
 
 @dataclass

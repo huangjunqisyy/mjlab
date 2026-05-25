@@ -1,14 +1,19 @@
 """Unitree G1 velocity environment configurations."""
 
+from dataclasses import replace
+
 from mjlab.asset_zoo.robots import (
   G1_ACTION_SCALE,
+  get_g1_mimickit_robot_cfg,
   get_g1_robot_cfg,
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as envs_mdp
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.observation_manager import ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sensor import (
   ContactMatch,
   ContactSensorCfg,
@@ -20,6 +25,28 @@ from mjlab.sensor import (
 from mjlab.tasks.velocity import mdp
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 from mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_cfg
+
+_MIMICKIT_STAGE1_WRIST_ROLL_DEFAULTS = {
+  "left_wrist_roll_joint": 0.85,
+  "right_wrist_roll_joint": -0.74,
+}
+_MIMICKIT_STAGE1_WRIST_ROLL_POSE_STD = 0.8
+
+
+def _apply_stage1_wrist_roll_prior_alignment(cfg: ManagerBasedRlEnvCfg) -> None:
+  """Align only wrist-roll defaults and pose tolerance with the MimicKit prior."""
+  robot_cfg = cfg.scene.entities["robot"]
+  joint_pos = dict(robot_cfg.init_state.joint_pos or {})
+  joint_pos.update(_MIMICKIT_STAGE1_WRIST_ROLL_DEFAULTS)
+  robot_cfg.init_state = replace(robot_cfg.init_state, joint_pos=joint_pos)
+
+  for regime_name in ("std_walking", "std_running"):
+    std_cfg = dict(cfg.rewards["pose"].params[regime_name])
+    wrist_std = std_cfg.pop(r".*wrist.*")
+    std_cfg["left_wrist_roll_joint"] = _MIMICKIT_STAGE1_WRIST_ROLL_POSE_STD
+    std_cfg["right_wrist_roll_joint"] = _MIMICKIT_STAGE1_WRIST_ROLL_POSE_STD
+    std_cfg[r".*_wrist_(pitch|yaw)_joint"] = wrist_std
+    cfg.rewards["pose"].params[regime_name] = std_cfg
 
 
 def unitree_g1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
@@ -217,4 +244,79 @@ def unitree_g1_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     twist_cmd.ranges.lin_vel_x = (-1.5, 2.0)
     twist_cmd.ranges.ang_vel_z = (-0.7, 0.7)
 
+  return cfg
+
+
+def unitree_g1_flat_smp_stage1_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Create a strict forward-only flat G1 stage1 config for MimicKit SMP."""
+  cfg = unitree_g1_flat_env_cfg(play=play)
+  cfg.scene.entities = {"robot": get_g1_robot_cfg()}
+
+  # Stage1 first learns a clean deterministic forward gait before adding
+  # observation corruption or domain-randomized disturbances back in.
+  cfg.observations["actor"].enable_corruption = False
+  cfg.events.pop("push_robot", None)
+  cfg.events.pop("foot_friction", None)
+  cfg.events.pop("encoder_bias", None)
+  cfg.events.pop("base_com", None)
+  cfg.observations["actor"].history_length = 5
+  cfg.observations["actor"].flatten_history_dim = True
+  cfg.observations["critic"].history_length = 5
+  cfg.observations["critic"].flatten_history_dim = True
+
+  twist_cmd = cfg.commands["twist"]
+  assert isinstance(twist_cmd, UniformVelocityCommandCfg)
+  twist_cmd.resampling_time_range = (4.0, 7.0)
+  twist_cmd.heading_command = True
+  twist_cmd.rel_heading_envs = 0.3
+  twist_cmd.rel_standing_envs = 0.1
+  twist_cmd.rel_world_envs = 0.0
+  twist_cmd.rel_forward_envs = 0.2
+  twist_cmd.ranges.lin_vel_x = (0.2, 2.5)
+  twist_cmd.ranges.lin_vel_y = (0.0, 0.0)
+  twist_cmd.ranges.ang_vel_z = (0.0, 0.0)
+  twist_cmd.ranges.heading = (-3.141592653589793, 3.141592653589793)
+
+  cfg.curriculum = {}
+
+  cfg.rewards["track_linear_velocity"].weight = 2.0
+  cfg.rewards["track_angular_velocity"].weight = 1.0
+  cfg.rewards["upright"].weight = 0.5
+  cfg.rewards["pose"].weight = 0.5
+  cfg.rewards["body_ang_vel"].weight = -0.05
+  cfg.rewards["angular_momentum"].weight = -0.02
+  cfg.rewards["dof_pos_limits"].weight = -1.0
+  cfg.rewards["air_time"].weight = 0.0
+  cfg.rewards["foot_clearance"].weight = -2.0
+  cfg.rewards["foot_swing_height"].weight = -0.25
+  cfg.rewards["foot_slip"].weight = -0.1
+  cfg.rewards["action_rate_l2"].weight = -0.1
+  cfg.rewards["self_collisions"].weight = -1.0
+
+  return cfg
+
+
+def unitree_g1_flat_smp_stage1_priv_critic_env_cfg(
+  play: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """Stage1 SMP config with additional privileged critic-only observations."""
+  cfg = unitree_g1_flat_smp_stage1_env_cfg(play=play)
+
+  critic_terms = cfg.observations["critic"].terms
+  critic_terms["root_height"] = ObservationTermCfg(func=mdp.root_height)
+  critic_terms["root_lin_vel_priv"] = ObservationTermCfg(func=mdp.root_lin_vel_priv)
+  critic_terms["ee_pos_b"] = ObservationTermCfg(
+    func=mdp.ee_pos_b,
+    params={
+      "asset_cfg": SceneEntityCfg(
+        "robot",
+        body_names=(
+          "left_ankle_roll_link",
+          "right_ankle_roll_link",
+          "left_wrist_yaw_link",
+          "right_wrist_yaw_link",
+        ),
+      )
+    },
+  )
   return cfg
